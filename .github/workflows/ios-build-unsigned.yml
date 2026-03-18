@@ -1,0 +1,76 @@
+name: iOS Build Unsigned
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_name:
+        description: "Version name (e.g. 1.0.0)"
+        required: false
+        type: string
+      build_number:
+        description: "Version code (e.g. 100)"
+        required: false
+        type: string
+
+jobs:
+  ios_unsigned_build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout wallet repo
+        uses: actions/checkout@v4
+
+      - name: Checkout SDK repo
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/novovm-wallet-sdk
+          token: ${{ secrets.NOVOVM_SDK_PAT || github.token }}
+          path: novovm-wallet-sdk
+
+      - name: Prepare local path dependency
+        shell: bash
+        run: |
+          if [ ! -d "$GITHUB_WORKSPACE/novovm-wallet-sdk" ]; then
+            echo "::error::novovm-wallet-sdk checkout missing. Ensure repository '${{ github.repository_owner }}/novovm-wallet-sdk' exists or set secret NOVOVM_SDK_PAT."
+            exit 1
+          fi
+          ln -sfn "$GITHUB_WORKSPACE/novovm-wallet-sdk" "$GITHUB_WORKSPACE/../novovm-wallet-sdk"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Build iOS (no codesign)
+        shell: bash
+        run: |
+          args=(build ios --release --no-codesign)
+          if [ -n "${{ inputs.build_name }}" ]; then
+            args+=(--build-name "${{ inputs.build_name }}")
+          fi
+          if [ -n "${{ inputs.build_number }}" ]; then
+            args+=(--build-number "${{ inputs.build_number }}")
+          fi
+          flutter "${args[@]}"
+
+      - name: Package unsigned Runner.app
+        shell: bash
+        run: |
+          APP_PATH="build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::Runner.app not found at $APP_PATH"
+            exit 1
+          fi
+          cd build/ios/iphoneos
+          ditto -c -k --sequesterRsrc --keepParent Runner.app Runner.app.zip
+
+      - name: Upload unsigned iOS app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-runner-app-unsigned
+          path: build/ios/iphoneos/Runner.app.zip
+          if-no-files-found: error

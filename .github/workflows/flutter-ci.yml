@@ -1,0 +1,47 @@
+name: Flutter CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  analyze_test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout wallet repo
+        uses: actions/checkout@v4
+
+      - name: Checkout SDK repo
+        id: checkout_sdk
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/novovm-wallet-sdk
+          token: ${{ secrets.NOVOVM_SDK_PAT || github.token }}
+          path: novovm-wallet-sdk
+
+      - name: Prepare local path dependency
+        shell: bash
+        run: |
+          if [ ! -d "$GITHUB_WORKSPACE/novovm-wallet-sdk" ]; then
+            echo "::error::novovm-wallet-sdk checkout missing. Ensure repository '${{ github.repository_owner }}/novovm-wallet-sdk' exists or set secret NOVOVM_SDK_PAT."
+            exit 1
+          fi
+          ln -sfn "$GITHUB_WORKSPACE/novovm-wallet-sdk" "$GITHUB_WORKSPACE/../novovm-wallet-sdk"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Flutter analyze
+        run: flutter analyze
+
+      - name: Flutter test
+        run: flutter test

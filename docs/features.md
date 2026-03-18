@@ -1,0 +1,130 @@
+# XONOVO Wallet 功能文档
+
+## 1. 功能分层
+- L0（已完成，骨架）
+- L1（MVP）
+- L2（增强）
+
+## 2. L0 当前已完成（2026-03-18）
+- Flutter 项目初始化（Android/iOS）。
+- 三栏导航：钱包 / DApp / 设置。
+- SDK 接入骨架：
+  - Dart：通过 `novovm_wallet_sdk` 插件提供 `NovovmWalletSdk` + `PlatformNovovmWalletSdk`。
+  - Native：插件包内 Android + iOS MethodChannel 已支持 `aoemSignDigest/aoemVerifyDigest` 开发兼容实现（确定性签名/验签）。
+- RPC 联调能力：
+  - 设置页可配置 `NOVOVM RPC Endpoint`。
+  - 钱包页可直接调用 `wallet_getPortfolio` 与 `wallet_getAssetBalance`。
+- 转账闭环骨架：
+  - 钱包页可执行 `walletBuildAssetTransfer -> signer -> walletSubmitAssetTransfer -> walletGetAssetTxStatus`。
+  - 当前签名器为本地 `pseudo key signer`（基于本地密钥材料生成签名信封）。
+  - 执行签名前增加风险确认弹窗（Domain / Chain / Asset / Amount / From / To / Strategy / Algorithm）。
+- 本地签名密钥管理：
+  - 设置页支持生成/保存/清除 Base64 密钥材料（`flutter_secure_storage`）。
+  - 转账流程自动读取本地密钥材料并构造 signer。
+- 账户管理（MVP）：
+  - 钱包页支持生成助记词账户（12词）。
+  - 支持导入助记词 / 导入私钥（64位 Hex）。
+  - 助记词派生采用 `BIP39 + BIP32`，路径 `m/44'/60'/0'/0/0`。
+  - 活动账户地址自动回填转账 `From` 字段。
+  - 导入/创建账户后自动同步签名器密钥（`keyId = account_<address_suffix>`）。
+  - 转账前自动检测账户-签名器一致性，不一致时弹窗支持“一键重绑并继续”。
+  - 钱包页会自动显示“未绑定提醒卡”，可直接点击“立即重绑”。
+- AOEM-first 签名链路：
+  - 应用启动注入 `MethodChannelAoemBridge`。
+  - signer 策略为 `AOEM -> local_fallback` 自动降级。
+- signer 策略开关（设置页）：
+  - `AOEM only`
+  - `AOEM first`
+  - `Local only`
+  - 约束：`AOEM only` 模式下，设置页自动锁定 `algorithm = mldsa`（不可手动修改）。
+  - 设置页提供“账户-签名器绑定状态”可视化与“手动重绑账户到签名器”。
+- AOEM FFI Lite 接入：
+  - 启动时优先尝试加载 `FfiAoemLiteBridge`。
+  - 支持环境变量 `NOVOVM_AOEM_FFI_LITE_PATH` 指定动态库路径。
+- DApp 会话（MVP）：
+  - DApp Hub 支持输入 URL 进行连接，自动规范化为 origin（仅 `http/https`）。
+  - 已连接会话本地持久化（`flutter_secure_storage`）。
+  - 支持在钱包内打开已连接会话（WebView MVP）。
+  - 页面会自动注入 `window.xonovoWallet` 桥接对象，可发起 `connect/signMessage/sendTransaction` 请求。
+  - 支持能力协商：`getCapabilities/capabilities` 返回桥版本、支持方法、错误码与会话权限。
+  - 支持事件订阅：`on/off` + `walletReady/accountChanged/chainChanged/capabilitiesChanged/walletError`。
+  - 支持 WebView 运行期状态自动同步：定时轮询 + App 恢复前台刷新，地址/能力变化会自动派发 `accountChanged/capabilitiesChanged`。
+  - 支持 WebView 同源导航闸门：默认拦截跨域跳转与非常规 scheme；白名单域名跨域需用户确认，降低钓鱼重定向风险。
+  - 支持白名单持久化配置：可在 DApp Hub 页面编辑跨域白名单 host，保存后立即生效并本地持久化。
+  - 支持会话内确认记忆：白名单跨域确认可勾选“本次会话记住该域名”，当前 WebView 会话内免重复确认。
+  - 支持短期持久化确认记忆：白名单跨域确认可勾选“10分钟内记住该域名”，跨页面短期生效并自动过期。
+  - 支持手动清理跨域确认记忆：DApp Hub 可一键清除已记住域名，立即恢复人工确认。
+  - 支持跨域记忆项可视化与逐条删除：DApp Hub 显示 `host/origin/剩余时间` 并可按条清除；前台每 5 秒自动刷新，后台暂停，过期项自动移除。
+  - 支持按来源分组治理：记忆列表按 `origin` 分组展示，可“一键清理该来源”。
+  - 内置 `Bridge Demo` 页面：可直接在钱包内验证 `connect/getCapabilities/signMessage/sendTransaction` 与事件日志。
+  - 内置 `Bridge Demo` 自动自检入口：自动执行 `getCapabilities + connect` 烟测并输出 `smoke.summary` 日志。
+  - Bridge 失败返回已标准化（`error.code/message/data`），便于 DApp 前端稳定处理拒绝与异常。
+  - 钱包内 WebView 已按错误码映射 UI 策略（如 `USER_REJECTED` 静默，参数/权限类错误提示修复建议）。
+  - 支持断开指定会话（移除本地授权记录）。
+  - 支持会话权限开关（`sign_message` / `send_transaction`）。
+  - 支持授权请求弹窗（同意/拒绝），并展示来源校验与风险提示。
+  - 支持策略记忆范围选择（按 `origin + 请求类型`）：`仅本次 / 10分钟 / 永久`，后续可自动同意/自动拒绝。
+  - 支持按会话清理授权策略（恢复为“每次询问”）。
+  - 授权执行已打通（当前为 MVP 实链路）：
+    - `sign_message`：同意后使用本地 signer 材料执行真实签名，返回 `signerMode/signature` 等结果。
+    - `send_transaction`：同意后调用 `walletTransferWithSigner` 执行 `build -> sign -> submit -> status`。
+  - 授权回调通道：
+    - `DappHubPage.onAuthorizationResolved` 可把授权结果回传给上层调用方（不依赖页面文案解析）。
+    - 新增 `DappCallbackBridge`（内存实现）统一分发 `authorization_resolved` 事件。
+    - DApp Hub 页面新增“回调日志”卡片，可直接查看最近回调事件。
+    - 新增本地回调待投递队列（outbox）：授权事件会自动入队，支持“标记已投递/清空队列”。
+    - 新增回调连接器适配层（`DappCallbackConnector`）：支持从 outbox 批量投递并回写投递状态。
+    - DApp Hub 支持“一键执行投递”，展示连接器名称与投递结果摘要。
+    - 新增失败治理：投递失败自动累计重试次数，超过阈值进入死信队列（dead-letter）。
+    - 新增 MethodChannel 回调连接器（`MethodChannelDappCallbackConnector`），支持通过 `com.xonovo.wallet/dapp_callback` 把 outbox 事件发送到 App Native。
+    - 支持运行参数 `NOVOVM_DAPP_CALLBACK_CONNECTOR=memory|method_channel|native`（默认 `memory`）。
+    - 连接器模式为 `method_channel/native` 时，授权完成后自动触发 outbox 投递；`memory` 模式保持手动投递调试。
+  - 自动放行限额（MVP）：
+    - 当 `send_transaction` 命中“记忆同意”策略时，仅在金额 `<= 1.0` 时允许自动放行。
+    - 超过限额会强制回退到人工确认弹窗，并给出“记忆策略未生效”提示。
+  - 执行安全闸门：
+    - 转账执行前自动校验活动账户与 signer 绑定关系，不一致则自动重绑。
+    - `AOEM only` 模式下自动约束 `algorithm = mldsa`。
+- 钱包首页：
+  - SDK 健康检查显示。
+  - surface map 显示。
+  - 模拟交易提交按钮。
+- 设置页：
+  - SDK 根路径展示（支持 `--dart-define NOVOVM_SDK_ROOT=...`）。
+  - 运行状态刷新。
+  - 敏感操作会话解锁（MVP）：
+    - 可设置本地操作口令并启用保护。
+    - 支持“优先生物识别”开关（设备支持时先 FaceID/指纹，失败回退口令）。
+    - 连续口令失败达到阈值后进入临时锁定（冷却后自动恢复）。
+    - 支持配置“失败阈值 / 锁定时长”策略并持久化。
+    - 可手动“会话解锁 / 立即锁定 / 关闭并清除”。
+    - 启用后，转账签名与 DApp 授权执行前必须先解锁。
+- 发布能力（MVP）：
+  - 提供 Android 一键发布脚本 `scripts/release_android_aab.ps1`（AAB 打包 + 产物归档）。
+  - 提供 iOS 一键发布脚本 `scripts/release_ios_ipa.sh`（Archive + Export IPA）。
+  - 提供 Windows D 盘构建缓存脚本 `scripts/flutter_d_build.ps1`（将 `PUB_CACHE/GRADLE/TEMP` 迁移到 D 盘）。
+  - 提供 GitHub Actions 流水线：`flutter-ci`、`android-release-aab`、`ios-build-unsigned`。
+  - 已统一应用标识：Android `com.xonovo.wallet`、iOS `com.xonovo.wallet`（可直接作为上架基线继续迭代）。
+
+## 3. L1 MVP（建议优先）
+- 钱包能力
+  - 账户创建/导入（助记词/私钥）。
+  - 资产余额查询（NOVOVM + EVM 插件域）。
+  - 真实转账流程（build -> sign -> submit -> track）。
+- 安全能力
+  - 本地安全存储（密码 + 生物识别）。
+  - 签名前风险提示（域、金额、目标地址）。
+- DApp 能力
+  - 钱包连接会话管理。
+  - 签名请求弹窗与授权策略。
+
+## 4. L2 增强
+- 多链资产聚合（external router）。
+- DAO / DEX 模块快捷入口。
+- 交易加速与失败恢复提示。
+- 本地离线策略与隐私能力开关。
+
+## 5. 非功能要求
+- 启动时间：冷启动 < 2.5s（中端设备目标）。
+- 交互反馈：关键操作 200ms 内有状态响应。
+- 稳定性：核心钱包流程崩溃率目标 < 0.3%。

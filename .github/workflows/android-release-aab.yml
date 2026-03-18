@@ -1,0 +1,94 @@
+name: Android Release AAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_name:
+        description: "Version name (e.g. 1.0.0)"
+        required: false
+        type: string
+      build_number:
+        description: "Version code (e.g. 100)"
+        required: false
+        type: string
+      dart_defines:
+        description: "Optional dart-define list, one per line: KEY=VALUE"
+        required: false
+        type: string
+
+jobs:
+  release_aab:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout wallet repo
+        uses: actions/checkout@v4
+
+      - name: Checkout SDK repo
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/novovm-wallet-sdk
+          token: ${{ secrets.NOVOVM_SDK_PAT || github.token }}
+          path: novovm-wallet-sdk
+
+      - name: Prepare local path dependency
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:GITHUB_WORKSPACE\novovm-wallet-sdk")) {
+            throw "novovm-wallet-sdk checkout missing. Ensure repository '${{ github.repository_owner }}/novovm-wallet-sdk' exists or set secret NOVOVM_SDK_PAT."
+          }
+          $workspaceParent = Split-Path -Parent $env:GITHUB_WORKSPACE
+          $siblingPath = Join-Path $workspaceParent "novovm-wallet-sdk"
+          if (Test-Path $siblingPath) {
+            Remove-Item -Path $siblingPath -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          New-Item -ItemType Junction -Path $siblingPath -Target "$env:GITHUB_WORKSPACE\novovm-wallet-sdk" | Out-Null
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Prepare keystore
+        id: keystore
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace("${{ secrets.ANDROID_KEYSTORE_BASE64 }}")) {
+            throw "Secret ANDROID_KEYSTORE_BASE64 is required."
+          }
+          $bytes = [Convert]::FromBase64String("${{ secrets.ANDROID_KEYSTORE_BASE64 }}")
+          $keystorePath = Join-Path $env:RUNNER_TEMP "release-keystore.jks"
+          [IO.File]::WriteAllBytes($keystorePath, $bytes)
+          "keystore_path=$keystorePath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build signed AAB
+        shell: pwsh
+        env:
+          FLUTTER_BIN: flutter
+        run: |
+          $dartDefines = @()
+          if (-not [string]::IsNullOrWhiteSpace("${{ inputs.dart_defines }}")) {
+            $dartDefines = "${{ inputs.dart_defines }}".Split("`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }
+          }
+          .\scripts\release_android_aab.ps1 `
+            -KeystorePath "${{ steps.keystore.outputs.keystore_path }}" `
+            -StorePassword "${{ secrets.ANDROID_STORE_PASSWORD }}" `
+            -KeyAlias "${{ secrets.ANDROID_KEY_ALIAS }}" `
+            -KeyPassword "${{ secrets.ANDROID_KEY_PASSWORD }}" `
+            -BuildName "${{ inputs.build_name }}" `
+            -BuildNumber "${{ inputs.build_number }}" `
+            -DartDefine $dartDefines
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-aab
+          path: build/releases/android/*.aab
+          if-no-files-found: error
